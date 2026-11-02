@@ -248,13 +248,20 @@ double CardinalityEstimator::CalculateUpdatedDenom(Subgraph2Denominator left, Su
 		case ExpressionType::COMPARE_LESSTHAN:
 		case ExpressionType::COMPARE_GREATERTHANOREQUALTO:
 		case ExpressionType::COMPARE_GREATERTHAN:
-		case ExpressionType::COMPARE_NOTEQUAL:
-		case ExpressionType::COMPARE_DISTINCT_FROM:
 			// Assume this blows up, but use the tdom to bound it a bit
 			extra_ratio = filter.has_distinct_count_hll ? static_cast<double>(filter.distinct_count_hll)
 			                                            : static_cast<double>(filter.distinct_count_no_hll);
 			extra_ratio = pow(extra_ratio, 2.0 / 3.0);
 			break;
+		case ExpressionType::COMPARE_NOTEQUAL:
+		case ExpressionType::COMPARE_DISTINCT_FROM: {
+			// A pair of rows is rejected only when its two values are equal, which happens for one pair in
+			// `tdom`, so the join keeps almost every pair: it is nearly a cross product, never a reduction.
+			auto total_domain = filter.has_distinct_count_hll ? static_cast<double>(filter.distinct_count_hll)
+			                                                  : static_cast<double>(filter.distinct_count_no_hll);
+			extra_ratio = total_domain / MaxValue(total_domain - 1.0, 1.0);
+			break;
+		}
 		default:
 			break;
 		}
