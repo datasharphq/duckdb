@@ -12,10 +12,34 @@
 
 namespace duckdb {
 
+static bool OperatorNeedsRelation(LogicalOperatorType op_type);
+
+// The binding of each distinct count of a relation's stats. The stats describe the operator below the filters and
+// other single-child operators the relation passes through, which keep its bindings. An operator with one table
+// index, such as a table scan, a projection or a CTE reference, counts the distinct values of its output columns in
+// order, so its entry i describes its column i. The entries of any other relation are left without a binding, which
+// no column reference matches.
+static vector<ColumnBinding> GetDistinctCountBindings(LogicalOperator &relation_op, const RelationStats &stats) {
+	vector<ColumnBinding> bindings(stats.column_distinct_count.size());
+	reference<LogicalOperator> op = relation_op;
+	while (op.get().children.size() == 1 && !OperatorNeedsRelation(op.get().type)) {
+		op = *op.get().children[0];
+	}
+	auto table_indexes = op.get().GetTableIndex();
+	if (table_indexes.size() != 1) {
+		return bindings;
+	}
+	for (idx_t i = 0; i < bindings.size(); i++) {
+		bindings[i] = ColumnBinding(table_indexes[0], ProjectionIndex(i));
+	}
+	return bindings;
+}
+
 const vector<RelationStats> RelationManager::GetRelationStats() {
 	vector<RelationStats> ret;
 	for (idx_t i = 0; i < relations.size(); i++) {
 		ret.push_back(relations[i]->stats);
+		ret.back().column_bindings = GetDistinctCountBindings(relations[i]->op, ret.back());
 	}
 	return ret;
 }

@@ -40,6 +40,10 @@ public:
 struct RelationStats {
 	// column_id -> estimated distinct count for column
 	vector<DistinctCount> column_distinct_count;
+	// The binding each entry of column_distinct_count describes, when the stats combine several relations: their
+	// entries follow one another, so a binding's column index alone does not find its entry. Empty when the entries
+	// are indexed by column index.
+	vector<ColumnBinding> column_bindings;
 	idx_t cardinality;
 	double filter_strength = 1;
 	bool stats_initialized = false;

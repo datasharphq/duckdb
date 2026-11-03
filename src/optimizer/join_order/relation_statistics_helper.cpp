@@ -221,6 +221,7 @@ RelationStats RelationStatisticsHelper::ExtractDummyScanStats(LogicalDummyScan &
 
 void RelationStatisticsHelper::CopyRelationStats(RelationStats &to, const RelationStats &from) {
 	to.column_distinct_count = from.column_distinct_count;
+	to.column_bindings = from.column_bindings;
 	to.column_names = from.column_names;
 	to.cardinality = from.cardinality;
 	to.table_name = from.table_name;
@@ -231,9 +232,16 @@ RelationStats RelationStatisticsHelper::CombineStatsOfReorderableOperator(vector
                                                                           vector<RelationStats> relation_stats) {
 	RelationStats stats;
 	idx_t max_card = 0;
+	// The entries of one relation stay indexed by column index; those of several follow one another, so each keeps
+	// its binding.
+	bool keeps_bindings = relation_stats.size() > 1;
 	for (auto &child_stats : relation_stats) {
+		D_ASSERT(child_stats.column_bindings.size() == child_stats.column_distinct_count.size());
 		for (idx_t i = 0; i < child_stats.column_distinct_count.size(); i++) {
 			stats.column_distinct_count.push_back(child_stats.column_distinct_count.at(i));
+			if (keeps_bindings) {
+				stats.column_bindings.push_back(child_stats.column_bindings.at(i));
+			}
 			stats.column_names.push_back(child_stats.column_names.at(i));
 		}
 		stats.table_name += "joined with " + child_stats.table_name;
@@ -354,6 +362,19 @@ RelationStats RelationStatisticsHelper::ExtractWindowStats(LogicalWindow &window
 	return stats;
 }
 
+// The entry of stats.column_distinct_count that describes binding, or an index past the end when the stats hold none.
+static idx_t FindDistinctCountEntry(const RelationStats &stats, const ColumnBinding &binding) {
+	if (stats.column_bindings.empty()) {
+		return binding.column_index;
+	}
+	for (idx_t i = 0; i < stats.column_bindings.size(); i++) {
+		if (stats.column_bindings[i] == binding) {
+			return i;
+		}
+	}
+	return stats.column_distinct_count.size();
+}
+
 RelationStats RelationStatisticsHelper::ExtractAggregationStats(LogicalAggregate &aggr, RelationStats &child_stats) {
 	RelationStats stats;
 	// TODO: look at child distinct count to better estimate cardinality.
@@ -368,7 +389,7 @@ RelationStats RelationStatisticsHelper::ExtractAggregationStats(LogicalAggregate
 				continue;
 			}
 			auto &bound_col = group.Cast<BoundColumnRefExpression>();
-			auto col_index = bound_col.binding.column_index;
+			auto col_index = FindDistinctCountEntry(child_stats, bound_col.binding);
 			if (col_index >= child_stats.column_distinct_count.size()) {
 				// it is possible the column index of the grouping_set is not in the child stats.
 				// this can happen when delim joins are present, since delim scans are not currently
