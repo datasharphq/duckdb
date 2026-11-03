@@ -60,6 +60,16 @@ public:
 	bool has_distinct_count_hll;
 };
 
+//! The join edges a denominator already counts.
+struct CountedEdges {
+	//! the pairs of relations the edges join, leaving out the edges that reject almost no pair (<>)
+	vector<pair<reference<JoinRelationSet>, reference<JoinRelationSet>>> joined_relations;
+	//! the pairs of relations a <> joins
+	vector<pair<reference<JoinRelationSet>, reference<JoinRelationSet>>> unequal_relations;
+	//! the groups of columns the equalities among the edges make equal to each other
+	vector<column_binding_set_t> equal_columns;
+};
+
 struct Subgraph2Denominator {
 	optional_ptr<JoinRelationSet> relations;
 	optional_ptr<JoinRelationSet> numerator_relations;
@@ -129,6 +139,11 @@ private:
 	                             FilterInfoWithTotalDomains &filter);
 	JoinRelationSet &UpdateNumeratorRelations(Subgraph2Denominator left, Subgraph2Denominator right,
 	                                          FilterInfoWithTotalDomains &filter);
+	//! Whether an edge between two relations a denominator already connects still filters their rows: an
+	//! equality between columns of two relations that only a <> joins so far. A <> rejects almost no pair,
+	//! so the equality is what joins them. An equality the counted ones imply does not, nor does one between
+	//! two relations a counted edge other than a <> already joins, such as one column of a composite key.
+	bool IsIndependentEquality(FilterInfoWithTotalDomains &edge, CountedEdges &counted_edges);
 
 	void AddRelationStats(FilterInfo &filter_info);
 	bool EmptyFilter(FilterInfo &filter_info);

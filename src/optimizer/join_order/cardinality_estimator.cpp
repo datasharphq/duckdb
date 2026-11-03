@@ -5,6 +5,7 @@
 #include "duckdb/function/table/table_scan.hpp"
 #include "duckdb/optimizer/join_order/join_node.hpp"
 #include "duckdb/optimizer/join_order/query_graph_manager.hpp"
+#include "duckdb/planner/expression/bound_comparison_expression.hpp"
 #include "duckdb/planner/expression_iterator.hpp"
 #include "duckdb/planner/operator/logical_comparison_join.hpp"
 #include "duckdb/storage/data_table.hpp"
@@ -284,6 +285,83 @@ double CardinalityEstimator::CalculateUpdatedDenom(Subgraph2Denominator left, Su
 	}
 }
 
+static bool IsColumnEquality(FilterInfo &filter_info) {
+	if (filter_info.join_type != JoinType::INNER || !filter_info.left_set || !filter_info.right_set ||
+	    filter_info.filter->GetExpressionClass() != ExpressionClass::BOUND_COMPARISON ||
+	    filter_info.filter->GetExpressionType() != ExpressionType::COMPARE_EQUAL) {
+		return false;
+	}
+	auto &comparison = filter_info.filter->Cast<BoundComparisonExpression>();
+	return comparison.left->GetExpressionClass() == ExpressionClass::BOUND_COLUMN_REF &&
+	       comparison.right->GetExpressionClass() == ExpressionClass::BOUND_COLUMN_REF;
+}
+
+static bool JoinsSameRelations(FilterInfo &filter_info, JoinRelationSet &first, JoinRelationSet &second) {
+	auto &left = *filter_info.left_set;
+	auto &right = *filter_info.right_set;
+	return (&left == &first && &right == &second) || (&left == &second && &right == &first);
+}
+
+//! Whether a filter between two relations rejects almost no pair of their rows: a <> or IS DISTINCT FROM.
+static bool IsInequality(FilterInfo &filter_info) {
+	auto type = filter_info.filter->GetExpressionType();
+	return type == ExpressionType::COMPARE_NOTEQUAL || type == ExpressionType::COMPARE_DISTINCT_FROM;
+}
+
+static void CountEdge(FilterInfoWithTotalDomains &edge, CountedEdges &counted_edges) {
+	auto &filter_info = *edge.filter_info;
+	if (!filter_info.left_set || !filter_info.right_set) {
+		return;
+	}
+	if (IsInequality(filter_info)) {
+		counted_edges.unequal_relations.emplace_back(*filter_info.left_set, *filter_info.right_set);
+		return;
+	}
+	counted_edges.joined_relations.emplace_back(*filter_info.left_set, *filter_info.right_set);
+	if (!IsColumnEquality(filter_info)) {
+		return;
+	}
+	// The equality merges the groups of its two columns.
+	column_binding_set_t merged {filter_info.left_binding, filter_info.right_binding};
+	auto &groups = counted_edges.equal_columns;
+	for (idx_t i = groups.size(); i > 0; i--) {
+		auto &group = groups[i - 1];
+		if (group.find(filter_info.left_binding) == group.end() &&
+		    group.find(filter_info.right_binding) == group.end()) {
+			continue;
+		}
+		merged.insert(group.begin(), group.end());
+		groups.erase(groups.begin() + static_cast<int64_t>(i - 1));
+	}
+	groups.push_back(std::move(merged));
+}
+
+bool CardinalityEstimator::IsIndependentEquality(FilterInfoWithTotalDomains &edge, CountedEdges &counted_edges) {
+	auto &filter_info = *edge.filter_info;
+	if (!IsColumnEquality(filter_info)) {
+		return false;
+	}
+	for (auto &joined : counted_edges.joined_relations) {
+		if (JoinsSameRelations(filter_info, joined.first.get(), joined.second.get())) {
+			return false;
+		}
+	}
+	auto joined_by_inequality = false;
+	for (auto &unequal : counted_edges.unequal_relations) {
+		joined_by_inequality |= JoinsSameRelations(filter_info, unequal.first.get(), unequal.second.get());
+	}
+	if (!joined_by_inequality) {
+		return false;
+	}
+	for (auto &group : counted_edges.equal_columns) {
+		if (group.find(filter_info.left_binding) != group.end() &&
+		    group.find(filter_info.right_binding) != group.end()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 DenomInfo CardinalityEstimator::GetDenominator(JoinRelationSet &set) {
 	vector<Subgraph2Denominator> subgraphs;
 
@@ -301,10 +379,18 @@ DenomInfo CardinalityEstimator::GetDenominator(JoinRelationSet &set) {
 
 	// edges are guaranteed to be in order of largest tdom to smallest tdom.
 	unordered_set<idx_t> unused_edge_tdoms;
+	CountedEdges counted_edges;
 	auto edges = GetEdges(relation_set_stats, set);
 	for (auto &edge : edges) {
 		if (subgraphs.size() == 1 && subgraphs.at(0).relations->ToString() == set.ToString()) {
-			// the first subgraph has connected all the desired relations, just skip the rest of the edges
+			// the first subgraph has connected all the desired relations. Only an equality between two relations
+			// a <> joined first still updates the denom; the rest of the edges are skipped.
+			auto is_independent = IsIndependentEquality(edge, counted_edges);
+			CountEdge(edge, counted_edges);
+			if (is_independent) {
+				subgraphs.at(0).denom = CalculateUpdatedDenom(subgraphs.at(0), Subgraph2Denominator(), edge);
+				continue;
+			}
 			if (edge.has_distinct_count_hll) {
 				unused_edge_tdoms.insert(edge.distinct_count_hll);
 			}
@@ -325,6 +411,7 @@ DenomInfo CardinalityEstimator::GetDenominator(JoinRelationSet &set) {
 			left_subgraph.relations = edge.filter_info->set.get();
 			left_subgraph.denom = CalculateUpdatedDenom(left_subgraph, right_subgraph, edge);
 			subgraphs.push_back(left_subgraph);
+			CountEdge(edge, counted_edges);
 		} else if (subgraph_connections.size() == 1) {
 			auto left_subgraph = &subgraphs.at(subgraph_connections.at(0));
 			auto right_subgraph = Subgraph2Denominator();
@@ -337,13 +424,19 @@ DenomInfo CardinalityEstimator::GetDenominator(JoinRelationSet &set) {
 
 			if (JoinRelationSet::IsSubset(*left_subgraph->relations, *edge.filter_info->left_set) &&
 			    JoinRelationSet::IsSubset(*left_subgraph->relations, *edge.filter_info->right_set)) {
-				// here we have an edge that connects the same subgraph to the same subgraph. Just continue. no need to
-				// update the denom
+				// here we have an edge that connects the same subgraph to the same subgraph. Only an equality
+				// between two relations a <> joined first updates the denom.
+				auto is_independent = IsIndependentEquality(edge, counted_edges);
+				CountEdge(edge, counted_edges);
+				if (is_independent) {
+					left_subgraph->denom = CalculateUpdatedDenom(*left_subgraph, Subgraph2Denominator(), edge);
+				}
 				continue;
 			}
 			left_subgraph->numerator_relations = &UpdateNumeratorRelations(*left_subgraph, right_subgraph, edge);
 			left_subgraph->relations = &set_manager.Union(*left_subgraph->relations, *right_subgraph.relations);
 			left_subgraph->denom = CalculateUpdatedDenom(*left_subgraph, right_subgraph, edge);
+			CountEdge(edge, counted_edges);
 		} else if (subgraph_connections.size() == 2) {
 			// The two subgraphs in the subgraph_connections can be merged by this edge.
 			D_ASSERT(subgraph_connections.at(0) < subgraph_connections.at(1));
@@ -354,6 +447,7 @@ DenomInfo CardinalityEstimator::GetDenominator(JoinRelationSet &set) {
 			subgraph_to_merge_into->numerator_relations =
 			    &UpdateNumeratorRelations(*subgraph_to_merge_into, *subgraph_to_delete, edge);
 			subgraph_to_merge_into->denom = CalculateUpdatedDenom(*subgraph_to_merge_into, *subgraph_to_delete, edge);
+			CountEdge(edge, counted_edges);
 			subgraph_to_delete->relations = nullptr;
 			auto remove_start = std::remove_if(subgraphs.begin(), subgraphs.end(),
 			                                   [](Subgraph2Denominator &s) { return !s.relations; });
