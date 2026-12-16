@@ -25,6 +25,7 @@ add_library_unity(
   relation_statement.cpp
   select_statement.cpp
   set_statement.cpp
+  tag_statement.cpp
   transaction_statement.cpp
   update_statement.cpp
   update_extensions_statement.cpp

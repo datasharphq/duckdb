@@ -404,6 +404,7 @@ private:
 	BoundStatement Bind(RelationStatement &stmt);
 	BoundStatement Bind(CallStatement &stmt);
 	BoundStatement Bind(CompactStatement &stmt);
+	BoundStatement Bind(TagStatement &stmt);
 	BoundStatement Bind(CreateUserStatement &stmt);
 	BoundStatement Bind(ExportStatement &stmt);
 	BoundStatement Bind(ExtensionStatement &stmt);

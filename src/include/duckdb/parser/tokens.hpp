@@ -19,6 +19,7 @@ class AlterStatement;
 class AttachStatement;
 class CallStatement;
 class CompactStatement;
+class TagStatement;
 class CopyStatement;
 class CreateStatement;
 class CreateUserStatement;

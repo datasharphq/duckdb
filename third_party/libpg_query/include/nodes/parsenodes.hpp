@@ -2013,6 +2013,28 @@ typedef struct PGCompactStmt {
 } PGCompactStmt;
 
 /* ----------------------
+ * Tag Statement
+ * ----------------------
+ */
+typedef enum PGTagAction {
+	PG_TAG_CREATE,               /* CREATE TAG: fails when the tag exists */
+	PG_TAG_CREATE_IF_NOT_EXISTS, /* CREATE TAG IF NOT EXISTS: keeps an existing tag */
+	PG_TAG_CREATE_OR_REPLACE,    /* CREATE OR REPLACE TAG */
+	PG_TAG_REPLACE,              /* REPLACE TAG: fails when the tag is absent */
+	PG_TAG_DROP,                 /* DROP TAG: fails when the tag is absent */
+	PG_TAG_DROP_IF_EXISTS        /* DROP TAG IF EXISTS */
+} PGTagAction;
+
+typedef struct PGTagStmt {
+	PGNodeTag type;
+	PGRangeVar *relation; /* the table the tag belongs to */
+	PGTagAction action;
+	char *name;           /* the tag's name */
+	PGNode *version;      /* AS OF VERSION: an integer or float value, or NULL */
+	PGNode *retain;       /* RETAIN: milliseconds as an integer value, or NULL */
+} PGTagStmt;
+
+/* ----------------------
  * Create User Statement
  * ----------------------
  */

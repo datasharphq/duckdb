@@ -1,0 +1,2 @@
+%type <node> opt_tag_version opt_tag_retain
+%type <ival> tag_retain_unit

@@ -342,8 +342,23 @@ alter_table_cmd:
 					n->missing_ok = true;
 					$$ = (PGNode *)n;
 				}
-			/* ALTER TABLE <name> DROP [COLUMN] IF EXISTS <colname> [RESTRICT|CASCADE] */
-			| DROP opt_column IF_P EXISTS qualified_column opt_drop_behavior
+			/*
+			 * ALTER TABLE <name> DROP [COLUMN] IF EXISTS <colname> [RESTRICT|CASCADE]
+			 *
+			 * COLUMN is spelled out rather than optional: an empty opt_column
+			 * would have to be reduced before the next token is seen, which
+			 * conflicts with ALTER TABLE <name> DROP TAG (see tag.y).
+			 */
+			| DROP IF_P EXISTS qualified_column opt_drop_behavior
+				{
+					PGAlterTableCmd *n = makeNode(PGAlterTableCmd);
+					n->subtype = PG_AT_DropColumn;
+					n->def_list = $4;
+					n->behavior = $5;
+					n->missing_ok = true;
+					$$ = (PGNode *)n;
+				}
+			| DROP COLUMN IF_P EXISTS qualified_column opt_drop_behavior
 				{
 					PGAlterTableCmd *n = makeNode(PGAlterTableCmd);
 					n->subtype = PG_AT_DropColumn;
@@ -353,7 +368,16 @@ alter_table_cmd:
 					$$ = (PGNode *)n;
 				}
 			/* ALTER TABLE <name> DROP [COLUMN] <colname> [RESTRICT|CASCADE] */
-			| DROP opt_column qualified_column opt_drop_behavior
+			| DROP qualified_column opt_drop_behavior
+				{
+					PGAlterTableCmd *n = makeNode(PGAlterTableCmd);
+					n->subtype = PG_AT_DropColumn;
+					n->def_list = $2;
+					n->behavior = $3;
+					n->missing_ok = false;
+					$$ = (PGNode *)n;
+				}
+			| DROP COLUMN qualified_column opt_drop_behavior
 				{
 					PGAlterTableCmd *n = makeNode(PGAlterTableCmd);
 					n->subtype = PG_AT_DropColumn;

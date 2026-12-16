@@ -208,6 +208,8 @@ unique_ptr<SQLStatement> Transformer::TransformStatementInternal(duckdb_libpgque
 		return TransformCheckpoint(PGCast<duckdb_libpgquery::PGCheckPointStmt>(stmt));
 	case duckdb_libpgquery::T_PGCompactStmt:
 		return TransformCompact(PGCast<duckdb_libpgquery::PGCompactStmt>(stmt));
+	case duckdb_libpgquery::T_PGTagStmt:
+		return TransformTag(PGCast<duckdb_libpgquery::PGTagStmt>(stmt));
 	case duckdb_libpgquery::T_PGCreateUserStmt:
 		return TransformCreateUser(PGCast<duckdb_libpgquery::PGCreateUserStmt>(stmt));
 	case duckdb_libpgquery::T_PGLoadStmt:

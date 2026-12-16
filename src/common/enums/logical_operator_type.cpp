@@ -126,6 +126,8 @@ string LogicalOperatorToString(LogicalOperatorType type) {
 		return "RESET";
 	case LogicalOperatorType::LOGICAL_COMPACT:
 		return "COMPACT";
+	case LogicalOperatorType::LOGICAL_TAG:
+		return "TAG";
 	case LogicalOperatorType::LOGICAL_CREATE_USER:
 		return "CREATE_USER";
 	case LogicalOperatorType::LOGICAL_COPY_FROM_STDIN:
